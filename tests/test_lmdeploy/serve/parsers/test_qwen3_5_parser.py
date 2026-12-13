@@ -200,6 +200,15 @@ Johnson
 
         assert streamed_arguments == complete.function.arguments
 
+    def test_split_parameter_close_tag_is_not_argument_data(self):
+        payload = '<function=f><parameter=a>A</parameter><parameter=b>B</parameter></function>'
+        expected = final_tool_call(Qwen3CoderToolParser(), payload).function.arguments
+        assert json.loads(expected) == {'a': 'A', 'b': 'B'}
+
+        splits = [[payload[:i], payload[i:]] for i in range(1, len(payload))] + [list(payload)]
+        for chunks in splits:
+            assert stream_tool_arguments(Qwen3CoderToolParser(), chunks) == expected, chunks
+
     def test_megabyte_string_is_streamed_without_buffering(self):
         parser = Qwen3CoderToolParser()
         parser.begin_tool_block()

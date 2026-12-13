@@ -89,7 +89,7 @@ class Qwen3CoderToolParser(XmlToolParser):
         return name_end + 1, payload[pos:name_end].strip()
 
     def _stable_arg_value_end(self, payload: str, start: int) -> int:
-        """Dispatch Qwen's two partial markers by their final character."""
+        """Retain partial closing tags, with fast paths for common splits."""
         end = len(payload)
         if end <= start:
             return end
@@ -101,4 +101,8 @@ class Qwen3CoderToolParser(XmlToolParser):
         if last == 'r' and payload.endswith(self._param_close_without_end, start):
             # 'r' means the last character of "</parameter"
             return end - len(self._param_close_without_end)
+        # Text-only streams may split the tag at any character, e.g. after '<'.
+        marker = payload.rfind('<', max(start, end - len(self.param_suffix) + 1))
+        if marker >= 0 and self.param_suffix.startswith(payload[marker:]):
+            return marker
         return end
