@@ -574,3 +574,176 @@ def test_responses_rejects_unusable_reasoning_items(fields, error):
 
     with pytest.raises(ValueError, match=error):
         messages_from_input(request)
+
+
+def test_responses_attaches_assistant_message_to_preceding_function_call():
+    request = ResponsesRequest(
+        model='fake-model',
+        input=[
+            {
+                'type': 'message',
+                'role': 'user',
+                'content': 'Weather in Paris?',
+            },
+            {
+                'type': 'function_call',
+                'call_id': 'call_1',
+                'name': 'get_weather',
+                'arguments': '{"city":"Paris"}',
+            },
+            {
+                'type': 'message',
+                'role': 'assistant',
+                'content': 'Checking Paris.',
+            },
+            {
+                'type': 'function_call_output',
+                'call_id': 'call_1',
+                'output': '20C',
+            },
+        ],
+    )
+
+    assert messages_from_input(request) == [
+        {
+            'role': 'user',
+            'content': 'Weather in Paris?',
+        },
+        {
+            'role': 'assistant',
+            'content': 'Checking Paris.',
+            'tool_calls': [{
+                'id': 'call_1',
+                'type': 'function',
+                'function': {
+                    'name': 'get_weather',
+                    'arguments': '{"city":"Paris"}',
+                },
+            }],
+        },
+        {
+            'role': 'tool',
+            'tool_call_id': 'call_1',
+            'content': '20C',
+        },
+    ]
+
+
+def test_responses_merges_reasoning_function_call_and_assistant_message():
+    request = ResponsesRequest(
+        model='fake-model',
+        input=[
+            {'role': 'user', 'content': 'Weather in Paris?'},
+            {'type': 'reasoning', 'summary': [{'type': 'summary_text', 'text': 'Call the weather tool.'}]},
+            {'type': 'function_call', 'call_id': 'call_1', 'name': 'get_weather', 'arguments': '{"city":"Paris"}'},
+            {'type': 'message', 'role': 'assistant', 'content': 'Checking Paris.'},
+            {'type': 'function_call_output', 'call_id': 'call_1', 'output': '20C'},
+        ],
+    )
+
+    assert messages_from_input(request) == [
+        {'role': 'user', 'content': 'Weather in Paris?'},
+        {
+            'role': 'assistant',
+            'content': 'Checking Paris.',
+            'reasoning_content': 'Call the weather tool.',
+            'tool_calls': [{
+                'id': 'call_1',
+                'type': 'function',
+                'function': {
+                    'name': 'get_weather',
+                    'arguments': '{"city":"Paris"}',
+                },
+            }],
+        },
+        {'role': 'tool', 'tool_call_id': 'call_1', 'content': '20C'},
+    ]
+
+
+def test_responses_merges_assistant_message_after_multiple_function_calls():
+    request = ResponsesRequest(
+        model='fake-model',
+        input=[
+            {'role': 'user', 'content': 'Weather in Paris and Rome?'},
+            {'type': 'function_call', 'call_id': 'call_1', 'name': 'get_weather', 'arguments': '{"city":"Paris"}'},
+            {'type': 'function_call', 'call_id': 'call_2', 'name': 'get_weather', 'arguments': '{"city":"Rome"}'},
+            {'type': 'message', 'role': 'assistant', 'content': 'Checking both cities.'},
+            {'type': 'function_call_output', 'call_id': 'call_1', 'output': '20C'},
+            {'type': 'function_call_output', 'call_id': 'call_2', 'output': '24C'},
+        ],
+    )
+
+    assert messages_from_input(request) == [
+        {'role': 'user', 'content': 'Weather in Paris and Rome?'},
+        {
+            'role': 'assistant',
+            'content': 'Checking both cities.',
+            'tool_calls': [
+                {
+                    'id': 'call_1',
+                    'type': 'function',
+                    'function': {
+                        'name': 'get_weather',
+                        'arguments': '{"city":"Paris"}',
+                    },
+                },
+                {
+                    'id': 'call_2',
+                    'type': 'function',
+                    'function': {
+                        'name': 'get_weather',
+                        'arguments': '{"city":"Rome"}',
+                    },
+                },
+            ],
+        },
+        {'role': 'tool', 'tool_call_id': 'call_1', 'content': '20C'},
+        {'role': 'tool', 'tool_call_id': 'call_2', 'content': '24C'},
+    ]
+
+
+def test_responses_keeps_consecutive_assistant_messages_separate():
+    request = ResponsesRequest(
+        model='fake-model',
+        input=[
+            {'role': 'user', 'content': 'Hi.'},
+            {'type': 'message', 'role': 'assistant', 'content': 'First.'},
+            {'type': 'message', 'role': 'assistant', 'content': 'Second.'},
+        ],
+    )
+
+    assert messages_from_input(request) == [
+        {'role': 'user', 'content': 'Hi.'},
+        {'role': 'assistant', 'content': 'First.'},
+        {'role': 'assistant', 'content': 'Second.'},
+    ]
+
+
+@pytest.mark.parametrize('first_content', ['First.', ''])
+def test_responses_does_not_overwrite_filled_content_after_function_call(first_content):
+    request = ResponsesRequest(
+        model='fake-model',
+        input=[
+            {'role': 'user', 'content': 'Weather in Paris?'},
+            {'type': 'function_call', 'call_id': 'call_1', 'name': 'get_weather', 'arguments': '{"city":"Paris"}'},
+            {'type': 'message', 'role': 'assistant', 'content': first_content},
+            {'type': 'message', 'role': 'assistant', 'content': 'Second.'},
+        ],
+    )
+
+    assert messages_from_input(request) == [
+        {'role': 'user', 'content': 'Weather in Paris?'},
+        {
+            'role': 'assistant',
+            'content': first_content,
+            'tool_calls': [{
+                'id': 'call_1',
+                'type': 'function',
+                'function': {
+                    'name': 'get_weather',
+                    'arguments': '{"city":"Paris"}',
+                },
+            }],
+        },
+        {'role': 'assistant', 'content': 'Second.'},
+    ]
